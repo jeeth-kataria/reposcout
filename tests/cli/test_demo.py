@@ -7,14 +7,16 @@ from conftest import GitMinirepo
 def test_demo_serves_page_and_returns_cited_rankings(
     minirepo_git: GitMinirepo, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    pytest.importorskip("gradio")
+    gradio = pytest.importorskip("gradio")
+    from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
     from demo import __main__ as demo
 
     monkeypatch.setenv("GRADIO_ANALYTICS_ENABLED", "False")
     monkeypatch.setattr(demo, "DEFAULT_CACHE", tmp_path / "index")
-    with TestClient(demo.create_app().app) as client:
+    app = gradio.mount_gradio_app(FastAPI(), demo.create_app(), path="/")
+    with TestClient(app) as client:
         page = client.get("/")
         assert page.status_code == 200
         assert "Locate code" in page.text
