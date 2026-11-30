@@ -30,10 +30,12 @@ class AgentLocalizer:
         trace_root: Path | None = None,
         disable_graph: bool = False,
         disable_verifier: bool = False,
+        disable_stacktrace: bool = False,
     ):
         self.client, self.model, self.role = client, model, role
         self.trace_root = trace_root
         self.disable_graph, self.disable_verifier = disable_graph, disable_verifier
+        self.disable_stacktrace = disable_stacktrace
 
     def localize(
         self, instance: Instance, index: RepoIndex, config: LocalizerConfig
@@ -43,6 +45,8 @@ class AgentLocalizer:
             cfg.use_graph_tools = False
         if self.disable_verifier:
             cfg.use_verifier = False
+        if self.disable_stacktrace:
+            cfg.use_stacktrace = False
         state: AgentState = {
             "instance": instance.model_copy(update={"gold_files": [], "gold_functions": []}),
             "config": cfg,
@@ -115,6 +119,11 @@ def no_graph() -> AgentLocalizer:
 @register("agent_no_verifier")
 def no_verifier() -> AgentLocalizer:
     return AgentLocalizer(disable_verifier=True)
+
+
+@register("agent_no_stacktrace")
+def no_stacktrace() -> AgentLocalizer:
+    return AgentLocalizer(disable_stacktrace=True)
 
 
 @register("agent_student")

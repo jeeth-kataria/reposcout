@@ -212,3 +212,27 @@ def test_context_compaction_preserves_whole_tool_turns() -> None:
     messages, dropped = _bounded_history([*leading, *older, *newer], limit)
     assert messages == [*leading, *newer]
     assert dropped == 2
+
+
+def test_stacktrace_ablation_keeps_graph_and_verification(
+    tmp_path: Path, index: RepositoryIndex, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from reposcout.agent.localizer import no_stacktrace
+
+    def unexpected_parser(text: str) -> list:
+        pytest.fail("the ablation called the deterministic traceback parser")
+
+    monkeypatch.setattr("reposcout.agent.nodes.rewrite.traceback_frames", unexpected_parser)
+    agent = no_stacktrace()
+    fake = FakeChatClient([rewriting(), reply(candidate()), verdict(True, False)])
+    agent.client, agent.model, agent.trace_root = fake, fake.model, tmp_path
+    issue = Instance(
+        instance_id="bug",
+        repo="fixture",
+        base_commit="example",
+        problem_statement='rate_band bug\n  File "postbag/rates.py", line 9, in rate_band',
+    )
+    result = agent.localize(issue, index, AgentConfig(use_dense=False))
+    assert result.stats.status == "complete"
+    assert any(tool.name == "callers" for tool in fake.requests[1].tools)
+    assert result.stats.llm_calls == 3

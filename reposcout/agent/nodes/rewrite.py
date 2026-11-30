@@ -14,7 +14,7 @@ _IDENT = re.compile(r"\b(?:[a-zA-Z]\w*_\w+|[A-Z][a-z]+[A-Z]\w*|\w+\.\w+)\b")
 def rewrite(s: AgentState, session: Session) -> None:
     config = s["config"]
     issue = clipped(s["instance"].problem_statement, config.issue_chars)
-    frames = traceback_frames(issue)
+    frames = traceback_frames(issue) if config.use_stacktrace else []
     identifiers = list(
         dict.fromkeys([name for _, _, name in frames if name] + _IDENT.findall(issue))
     )

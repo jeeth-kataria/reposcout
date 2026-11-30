@@ -18,6 +18,7 @@ from reposcout.tools.registry import ToolConfig
 
 
 class AgentConfig(ToolConfig):
+    use_stacktrace: bool = True
     query_limit: PositiveInt = 5
     identifier_limit: PositiveInt = 10
     path_limit: PositiveInt = 5
