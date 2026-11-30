@@ -8,12 +8,18 @@ dependencies = [
     "langgraph==1.0.5",
     "openai==1.99.9",
     "pydantic==2.14.2",
+    "rich==15.0.0",
     "tree-sitter==0.25.2",
     "tree-sitter-python==0.25.0",
+    "typer==0.21.1",
     "unidiff==0.7.5",
 ]
 
+[project.scripts]
+reposcout = "reposcout.cli:app"
+
 [project.optional-dependencies]
+demo = ["gradio==6.16.0"]
 dense = ["faiss-cpu==1.12.0", "numpy==2.2.6", "sentence-transformers==5.1.2"]
 
 [dependency-groups]
