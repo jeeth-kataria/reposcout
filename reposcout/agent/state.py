@@ -26,7 +26,10 @@ class AgentConfig(ToolConfig):
     explore_limit: int = Field(default=10, ge=1, le=10)
     verifier_limit: int = Field(default=5, ge=1, le=5)
     citation_limit: PositiveInt = 5
-    issue_chars: PositiveInt = 12000
+    issue_chars: PositiveInt = 6000
+    seed_context_bytes: PositiveInt = 3500
+    explore_context_bytes: PositiveInt = 12000
+    max_tool_chars: int = Field(default=1600, ge=100)
     verifier_lines: PositiveInt = 50
     rrf_k: PositiveInt = 60
     seed_weight: float = Field(default=0.2, ge=0)

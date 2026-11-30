@@ -1,4 +1,4 @@
-"""Single-attempt OpenAI-compatible text chat for Groq and local vLLM."""
+"""Single-attempt OpenAI-compatible text chat for Groq, Claude, and local vLLM."""
 
 import math
 import os
@@ -29,6 +29,9 @@ type ErrorKind = Literal[
 
 DEFAULT_TEACHER_MODEL = "openai/gpt-oss-20b"
 DEFAULT_STUDENT_MODEL = "Qwen/Qwen2.5-Coder-7B-Instruct"
+GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+CLAUDE_BASE_URL = "https://api.anthropic.com/v1"
+DEFAULT_CLAUDE_MODEL = "claude-haiku-4-5-20251001"
 _CONTROLLED = {
     "model",
     "messages",
@@ -125,12 +128,21 @@ class OpenAIChatClient:
 
     @classmethod
     def from_env(cls, role: Role) -> Self:
+        headers: dict[str, str] = {}
         if role == "teacher":
-            base = os.getenv("TEACHER_BASE_URL") or "https://api.groq.com/openai/v1"
+            base = os.getenv("TEACHER_BASE_URL") or GROQ_BASE_URL
             key = os.getenv("TEACHER_API_KEY")
-            if base.rstrip("/") == "https://api.groq.com/openai/v1":
+            default_model = DEFAULT_TEACHER_MODEL
+            if base.rstrip("/") == CLAUDE_BASE_URL:
+                key = os.getenv("ANTHROPIC_API_KEY")
+                default_model = DEFAULT_CLAUDE_MODEL
+                if workspace := os.getenv("ANTHROPIC_WORKSPACE_ID"):
+                    headers["anthropic-workspace-id"] = workspace
+                if not key:
+                    raise LLMError("configuration", "Set ANTHROPIC_API_KEY for Claude.")
+            elif base.rstrip("/") == GROQ_BASE_URL:
                 key = key or os.getenv("GROQ_API_KEY")
-            model = os.getenv("TEACHER_MODEL") or DEFAULT_TEACHER_MODEL
+            model = os.getenv("TEACHER_MODEL") or default_model
             if not key:
                 raise LLMError("configuration", "Set TEACHER_API_KEY for the teacher endpoint.")
         elif role == "student":
@@ -143,7 +155,7 @@ class OpenAIChatClient:
             endpoint = urlsplit(base)
             if endpoint.scheme not in {"http", "https"} or not endpoint.hostname:
                 raise ValueError
-            sdk = OpenAI(base_url=base, api_key=key, max_retries=0)
+            sdk = OpenAI(base_url=base, api_key=key, default_headers=headers, max_retries=0)
         except (ValueError, APIError):
             raise LLMError("configuration", "Invalid provider endpoint configuration.") from None
         return cls(sdk, model)
@@ -186,6 +198,17 @@ class OpenAIChatClient:
         ]
         if not model.strip():
             raise LLMError("configuration", "The chat model name is missing.")
+        provider_options = dict(extra or {})
+        if self._sdk.base_url.host == "api.groq.com" and model in {
+            "openai/gpt-oss-20b",
+            "openai/gpt-oss-120b",
+        }:
+            provider_options.setdefault("reasoning_effort", "low")
+        sampling = {"temperature": temperature}
+        if self._sdk.base_url.host == "api.anthropic.com":
+            sampling = {}
+        elif seed is not None:
+            sampling["seed"] = seed
         try:
             budget.before_request()
             reply = self._sdk.chat.completions.create(
@@ -193,9 +216,8 @@ class OpenAIChatClient:
                 model=model,
                 max_completion_tokens=max_tokens,
                 timeout=timeout,
-                temperature=temperature,
-                extra_body=extra,
-                **({"seed": seed} if seed is not None else {}),
+                extra_body=provider_options or None,
+                **sampling,
                 **({"tools": schemas, "tool_choice": tool_choice} if schemas else {}),
             )
         except APITimeoutError:

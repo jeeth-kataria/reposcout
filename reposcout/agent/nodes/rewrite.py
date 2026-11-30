@@ -4,7 +4,7 @@ import re
 from reposcout.baselines.retrieval import traceback_frames
 from reposcout.contracts.llm import ChatMessage
 
-from ..runtime import Session, clipped, decode, prompt
+from ..runtime import Session, clipped, decode, prompt, repairable_json
 from ..state import AgentState, Rewrite
 
 _PATH = re.compile(r"[\w./-]+\.py\b")
@@ -42,7 +42,11 @@ def rewrite(s: AgentState, session: Session) -> None:
         ],
         [],
     )
-    result = decode(reply.message.content or "", Rewrite)
+    raw = reply.message.content or ""
+    normalized = repairable_json(raw)
+    result = decode(normalized, Rewrite)
+    if normalized != raw:
+        session.event(s, "rewrite", "format_normalized")
     for field, limit in (
         ("queries", config.query_limit),
         ("identifiers", config.identifier_limit),

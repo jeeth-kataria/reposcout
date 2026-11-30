@@ -196,3 +196,69 @@ def test_fake_records_independent_snapshots_and_script_exhaustion() -> None:
         fake.chat([ISSUE], [], "scripted", 100, 2)
     with pytest.raises(AssertionError, match="unscripted"):
         fake.chat([ISSUE], [], "scripted", 100, 2)
+
+
+def test_groq_gpt_oss_uses_low_reasoning_unless_overridden() -> None:
+    bodies = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, json=completion())
+
+    model = "openai/gpt-oss-20b"
+    with OpenAI(
+        api_key="fixture-secret",
+        base_url="https://api.groq.com/openai/v1",
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+    ) as sdk:
+        groq = OpenAIChatClient(sdk, model)
+        groq.chat([ISSUE], [], model, 200, 8)
+        groq.chat([ISSUE], [], model, 200, 8, extra={"reasoning_effort": "medium"})
+    assert [body["reasoning_effort"] for body in bodies] == ["low", "medium"]
+
+
+def test_claude_teacher_uses_anthropic_key_and_workspace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bodies = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "api.anthropic.com"
+        assert request.url.path == "/v1/chat/completions"
+        assert request.headers["authorization"] == "Bearer claude-test"
+        assert request.headers["anthropic-workspace-id"] == "workspace-test"
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, json=completion("tool_calls" if len(bodies) == 1 else "stop"))
+
+    def openai(**kwargs: object) -> OpenAI:
+        return OpenAI(**kwargs, http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+
+    monkeypatch.setattr("reposcout.llm.client.OpenAI", openai)
+    monkeypatch.setenv("TEACHER_BASE_URL", "https://api.anthropic.com/v1/")
+    monkeypatch.delenv("TEACHER_MODEL", raising=False)
+    monkeypatch.setenv("TEACHER_API_KEY", "old-provider-key")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    with pytest.raises(LLMError, match="ANTHROPIC_API_KEY"):
+        OpenAIChatClient.from_env("teacher")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "claude-test")
+    monkeypatch.setenv("ANTHROPIC_WORKSPACE_ID", "workspace-test")
+
+    sdk = OpenAIChatClient.from_env("teacher")
+    try:
+        assert sdk.model == "claude-haiku-4-5-20251001"
+        first = sdk.chat([ISSUE], [TOOL], sdk.model, 200, 8, seed=42)
+        tool_reply = ChatMessage(role="tool", tool_call_id=CALL.id, content="rates.py")
+        result = sdk.chat(
+            [ISSUE, first.message, tool_reply],
+            [TOOL],
+            sdk.model,
+            200,
+            8,
+            tool_choice="none",
+        )
+        assert result.finish_reason == "stop"
+        assert bodies[1]["tool_choice"] == "none"
+        assert bodies[1]["messages"][-1]["tool_call_id"] == CALL.id
+        assert all("seed" not in body and "temperature" not in body for body in bodies)
+    finally:
+        sdk.close()

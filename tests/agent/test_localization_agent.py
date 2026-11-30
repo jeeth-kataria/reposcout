@@ -176,3 +176,39 @@ def test_duplicate_json_keys_rejected(tmp_path: Path, index: RepositoryIndex) ->
     fake = FakeChatClient([rewriting(), reply(bad), reply(bad)])
     pred = localize(fake, index, tmp_path)
     assert pred.stats.status == "error" and "duplicate JSON keys" in pred.stats.error
+
+
+def test_fenced_rewrite_is_parsed_without_an_extra_call(
+    tmp_path: Path, index: RepositoryIndex
+) -> None:
+    fenced = reply("```json\n" + (rewriting().message.content or "") + "\n```")
+    fake = FakeChatClient([fenced, reply(candidate()), verdict(True, False)])
+    prediction = localize(fake, index, tmp_path)
+    assert prediction.stats.status == "complete"
+    assert prediction.stats.llm_calls == 3
+    assert prediction.stats.format_repairs == 0
+
+
+def test_context_compaction_preserves_whole_tool_turns() -> None:
+    from reposcout.agent.nodes.explore import _bounded_history, _wire_bytes
+    from reposcout.agent.runtime import wire
+
+    def exchange(call_id: str, text: str) -> list[ChatMessage]:
+        call = ToolCall(
+            id=call_id, function=ToolFunction(name="list_dir", arguments='{"path":"."}')
+        )
+        return [
+            ChatMessage(role="assistant", content=None, tool_calls=[call]),
+            ChatMessage(role="tool", content=text, tool_call_id=call_id),
+        ]
+
+    leading = [
+        ChatMessage(role="system", content="system"),
+        ChatMessage(role="user", content="issue"),
+    ]
+    older = exchange("old", "x" * 1500)
+    newer = exchange("new", "é" * 20)
+    limit = _wire_bytes([wire(message) for message in [*leading, *newer]])
+    messages, dropped = _bounded_history([*leading, *older, *newer], limit)
+    assert messages == [*leading, *newer]
+    assert dropped == 2

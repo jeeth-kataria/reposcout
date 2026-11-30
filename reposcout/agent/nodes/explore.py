@@ -4,8 +4,36 @@ from reposcout.contracts.llm import ChatMessage
 from reposcout.contracts.models import Candidate
 from reposcout.tools.registry import get_tool_specs
 
-from ..runtime import OutOfBudget, Session, clipped, decode, prompt, repairable_json
+from ..runtime import OutOfBudget, Session, clipped, decode, prompt, repairable_json, wire
 from ..state import AgentState, Selection
+
+
+def _wire_bytes(value: object) -> int:
+    return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+
+def _bounded_history(messages: list[ChatMessage], limit: int) -> tuple[list[ChatMessage], int]:
+    leading = messages[:2]
+    remaining = limit - _wire_bytes([wire(message) for message in leading])
+    if remaining < 0:
+        raise OutOfBudget("Initial exploration context exceeds byte budget")
+    groups: list[list[ChatMessage]] = []
+    for message in messages[2:]:
+        if message.role == "tool" and groups:
+            groups[-1].append(message)
+        else:
+            groups.append([message])
+    retained: list[ChatMessage] = []
+    for group in reversed(groups):
+        size = sum(1 + _wire_bytes(wire(message)) for message in group)
+        if size > remaining:
+            if not retained:
+                raise OutOfBudget("Latest exploration turn exceeds context byte budget")
+            break
+        remaining -= size
+        retained[:0] = group
+    bounded = [*leading, *retained]
+    return bounded, len(messages) - len(bounded)
 
 
 def _validate(selection: Selection, s: AgentState, session: Session) -> list[Candidate]:
@@ -44,10 +72,27 @@ def explore(s: AgentState, session: Session) -> None:
     s["rounds"] += 1
     messages = s["messages"]
     if not messages:
-        evidence = [
-            {"symbol_id": h.symbol_id, "span": h.span.model_dump(), "snippet": h.snippet}
-            for h in s["seed_hits"]
-        ]
+        evidence = []
+        used = 2
+        for hit in s["seed_hits"]:
+            item = {
+                "symbol_id": hit.symbol_id,
+                "span": hit.span.model_dump(),
+                "snippet": hit.snippet,
+            }
+            size = 1 + _wire_bytes(item)
+            if used + size > cfg.seed_context_bytes:
+                session.event(
+                    s,
+                    "explore",
+                    "limit",
+                    field="seed_context_bytes",
+                    available=len(s["seed_hits"]),
+                    retained=len(evidence),
+                )
+                break
+            evidence.append(item)
+            used += size
         messages.extend(
             [
                 ChatMessage(role="system", content=prompt("explore")),
@@ -81,7 +126,10 @@ def explore(s: AgentState, session: Session) -> None:
     specs = get_tool_specs(cfg)
     while s["stats"].llm_calls < cfg.max_llm_calls:
         choice = "none" if s["stats"].tool_calls >= cfg.max_tool_calls else "auto"
-        reply = session.chat(s, "explore", messages, specs, choice)
+        bounded, omitted = _bounded_history(messages, cfg.explore_context_bytes)
+        if omitted:
+            session.event(s, "explore", "limit", field="explore_context_bytes", omitted=omitted)
+        reply = session.chat(s, "explore", bounded, specs, choice)
         messages.append(reply.message)
         if reply.tool_calls:
             if choice == "none":
@@ -114,7 +162,10 @@ def explore(s: AgentState, session: Session) -> None:
                 raise OutOfBudget("No LLM call remaining for JSON format repair") from None
             s["stats"].format_repairs += 1
             messages.append(ChatMessage(role="user", content=prompt("repair")))
-            repaired = session.chat(s, "explore", messages, specs, "none")
+            bounded, omitted = _bounded_history(messages, cfg.explore_context_bytes)
+            if omitted:
+                session.event(s, "explore", "limit", field="explore_context_bytes", omitted=omitted)
+            repaired = session.chat(s, "explore", bounded, specs, "none")
             messages.append(repaired.message)
             corrected = repaired.message.content or ""
             selection = decode(corrected, Selection)
