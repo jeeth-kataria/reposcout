@@ -272,6 +272,8 @@ def build_cache(
     cache_dir: Path,
     dense: bool,
     config: IndexConfig,
+    *,
+    snapshot_dir: Path | None = None,
 ) -> tuple[Path, Path]:
     commit = (
         _git(repo_root, "rev-parse", "--verify", "--end-of-options", f"{commit}^{{commit}}")
@@ -299,7 +301,8 @@ def build_cache(
         fcntl.flock(lock, fcntl.LOCK_EX)
         if (destination / "manifest.json").is_file():
             return destination, store_path
-        with tempfile.TemporaryDirectory(dir=store_dir) as tmp:
+        destination = snapshot_dir or destination
+        with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
             working = Path(tmp) / "index"
             working.mkdir()
             with (

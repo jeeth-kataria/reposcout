@@ -27,6 +27,11 @@ def main(argv: list[str] | None = None) -> None:
     evaluate.add_argument("--estimate", action="store_true")
     evaluate.add_argument("--yes", action="store_true")
     evaluate.add_argument("--clean-worktrees", action="store_true")
+    evaluate.add_argument(
+        "--temporary-indexes",
+        action="store_true",
+        help="reuse shared parse and embedding caches without keeping new index snapshots",
+    )
     evaluate.add_argument("--input-usd-per-million", type=float, default=0)
     evaluate.add_argument("--output-usd-per-million", type=float, default=0)
     table = commands.add_parser("report")

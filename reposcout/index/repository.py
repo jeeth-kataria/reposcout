@@ -141,15 +141,36 @@ class RepositoryIndex:
 def build_index(
     repo_root: Path, commit: str, cache_dir: Path, *, dense: bool = True
 ) -> RepositoryIndex:
+    return evaluation_index(repo_root, commit, cache_dir, dense=dense)
+
+
+def evaluation_index(
+    repo_root: Path,
+    commit: str,
+    cache_dir: Path,
+    *,
+    dense: bool,
+    snapshot_dir: Path | None = None,
+) -> RepositoryIndex:
     overrides = {}
     if model := os.getenv("REPOSCOUT_EMBEDDING_MODEL"):
         overrides["model_id"] = model
     config = IndexConfig(**overrides)
-    return configured_index(repo_root, commit, cache_dir, dense=dense, config=config)
+    return configured_index(
+        repo_root, commit, cache_dir, dense=dense, config=config, snapshot_dir=snapshot_dir
+    )
 
 
 def configured_index(
-    repo_root: Path, commit: str, cache_dir: Path, *, dense: bool, config: IndexConfig
+    repo_root: Path,
+    commit: str,
+    cache_dir: Path,
+    *,
+    dense: bool,
+    config: IndexConfig,
+    snapshot_dir: Path | None = None,
 ) -> RepositoryIndex:
-    directory, store = build_cache(repo_root, commit, cache_dir, dense, config)
+    directory, store = build_cache(
+        repo_root, commit, cache_dir, dense, config, snapshot_dir=snapshot_dir
+    )
     return RepositoryIndex(directory, store, config)

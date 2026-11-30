@@ -25,6 +25,7 @@ class Job(BaseModel):
     out: Path
     config: SerializeAsAny[LocalizerConfig]
     clean_worktrees: bool = False
+    temporary_indexes: bool = False
 
     @field_validator("config", mode="before")
     @classmethod
@@ -56,7 +57,7 @@ def resolve_localizer(name: str) -> LocalizerFactory:
 
 
 def evaluate(job: Job) -> None:
-    from reposcout.index import build_index
+    from reposcout.index.repository import evaluation_index
 
     started = perf_counter()
     issue = job.row.issue()
@@ -68,10 +69,17 @@ def evaluate(job: Job) -> None:
                 update={"gold_files": labels.files, "gold_functions": labels.functions}
             )
             (job.out / "gold.json").write_text(gold.model_dump_json())
-            index = build_index(
-                tree, issue.base_commit, job.cache / "index", dense=job.config.use_dense
+            index = evaluation_index(
+                tree,
+                issue.base_commit,
+                job.cache / "index",
+                dense=job.config.use_dense,
+                snapshot_dir=job.out / "index" if job.temporary_indexes else None,
             )
-            prediction = factory().localize(issue, index, job.config)
+            try:
+                prediction = factory().localize(issue, index, job.config)
+            finally:
+                index.close()
             if prediction.instance_id != issue.instance_id:
                 raise ValueError("localizer returned the wrong instance ID")
     except Exception as exc:

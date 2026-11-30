@@ -83,6 +83,7 @@ def run(
     yes: bool = False,
     config: LocalizerConfig | None = None,
     clean_worktrees: bool = False,
+    temporary_indexes: bool = False,
     input_usd_per_million: float = 0,
     output_usd_per_million: float = 0,
 ) -> dict[str, Metric]:
@@ -208,6 +209,7 @@ def run(
                             out=cache_dir.resolve(),
                             config=config,
                             clean_worktrees=clean_worktrees,
+                            temporary_indexes=temporary_indexes,
                         )
                         active[pool.submit(_job, job, request_interval, run_dir, run_name)] = key
                     if not active:

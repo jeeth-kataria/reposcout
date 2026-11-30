@@ -104,3 +104,36 @@ def test_module_chunks_skip_definitions_and_cover_changed_module_code(
     module_hits = [hit for hit in hits if hit.symbol_id == "postbag/express.py::<module>"]
     assert any(hit.span.start_line <= 3 <= hit.span.end_line < 6 for hit in module_hits)
     assert any("[…]" in hit.snippet for hit in module_hits)
+
+
+def test_evaluation_snapshot_uses_shared_content_store(
+    minirepo_git: GitMinirepo, tmp_path: Path
+) -> None:
+    from reposcout.index.repository import evaluation_index
+
+    cache = tmp_path / "cache"
+    first = evaluation_index(
+        minirepo_git.root,
+        minirepo_git.base_commit,
+        cache,
+        dense=False,
+        snapshot_dir=tmp_path / "first",
+    )
+    try:
+        assert first.directory == tmp_path / "first"
+        assert first.bm25("rate_band")
+    finally:
+        first.close()
+    second = evaluation_index(
+        minirepo_git.root,
+        minirepo_git.head_commit,
+        cache,
+        dense=False,
+        snapshot_dir=tmp_path / "second",
+    )
+    try:
+        assert second.manifest["counts"]["parsed_files"] == 1
+        assert second.manifest["counts"]["reused_files"] > 0
+        assert not list(cache.glob("v*/*/*/manifest.json"))
+    finally:
+        second.close()
